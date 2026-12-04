@@ -20,6 +20,7 @@ CLN_ROUTES: Tuple[Dict[str, str], ...] = (
     {"method": "GET", "path": "/api/v1/editions", "summary": "查询词典、目录、限制与遥测世代"},
     {"method": "GET", "path": "/api/v1/sessions", "summary": "按查询参数执行社区康复理疗候补重排"},
     {"method": "POST", "path": "/api/v1/sessions", "summary": "按 JSON 请求体执行社区康复理疗候补重排"},
+    {"method": "POST", "path": "/api/v1/sessions/rejudge", "summary": "词典更新后按回执原查询（或给定原文本）重新判定排班"},
     {"method": "GET", "path": "/api/v1/lexicon", "summary": "列出当前词典规则"},
     {"method": "POST", "path": "/api/v1/lexicon", "summary": "新增或更新词典规则并推进世代"},
     {"method": "GET", "path": "/api/v1/catalog", "summary": "列出在线主目录记录"},
@@ -138,6 +139,7 @@ class RehabSlotRequestHandler(BaseHTTPRequestHandler):
             user_id = qs.get("user_id", [""])[0] or None
             subject_id = qs.get("subject_id", [""])[0]
             layer = qs.get("layer", [""])[0]
+            relaxation = qs.get("relaxation", ["auto"])[0] or "auto"
             try:
                 limit = max(1, min(20, int(qs.get("limit", ["5"])[0])))
             except ValueError:
@@ -150,6 +152,7 @@ class RehabSlotRequestHandler(BaseHTTPRequestHandler):
                 user_id=user_id,
                 subject_id=subject_id,
                 layer=layer,
+                relaxation_mode=relaxation if relaxation in ("auto", "off") else "auto",
             )
             self._send_cln_json(HTTPStatus.OK, result)
             return
@@ -180,9 +183,29 @@ class RehabSlotRequestHandler(BaseHTTPRequestHandler):
 
         at = str(body.get("at", "2026-12-02T10:00:00Z"))
         try:
+            if route == "/api/v1/sessions/rejudge":
+                hist_raw = body.get("history")
+                hist_list: Optional[List[str]] = [str(x) for x in hist_raw] if isinstance(hist_raw, list) else None
+                relaxation = str(body.get("relaxation", "auto"))
+                res = self._pipe.rejudge_cln_query(
+                    receipt_id=str(body.get("receipt_id", "")),
+                    query_text=str(body.get("query", body.get("text", ""))),
+                    at=str(body["at"]) if body.get("at") else None,
+                    zone=str(body.get("zone", body.get("therapist_group", ""))),
+                    limit=max(1, min(20, int(body.get("limit", 5)))),
+                    user_id=str(body["user_id"]) if body.get("user_id") else None,
+                    subject_id=str(body.get("subject_id", "")),
+                    layer=str(body.get("layer", "")),
+                    history=hist_list,
+                    relaxation_mode=relaxation if relaxation in ("auto", "off") else "auto",
+                )
+                self._send_cln_json(HTTPStatus.OK, res)
+                return
+
             if route == "/api/v1/sessions":
                 hist_raw = body.get("history")
                 hist_list: Optional[List[str]] = [str(x) for x in hist_raw] if isinstance(hist_raw, list) else None
+                relaxation = str(body.get("relaxation", "auto"))
                 res = self._pipe.execute_cln_query(
                     query_text=str(body.get("query", body.get("text", ""))),
                     at=at,
@@ -192,6 +215,7 @@ class RehabSlotRequestHandler(BaseHTTPRequestHandler):
                     subject_id=str(body.get("subject_id", "")),
                     layer=str(body.get("layer", "")),
                     history=hist_list,
+                    relaxation_mode=relaxation if relaxation in ("auto", "off") else "auto",
                 )
                 self._send_cln_json(HTTPStatus.OK, res)
                 return

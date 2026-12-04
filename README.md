@@ -9,6 +9,7 @@
 - **零第三方依赖**：全程仅使用 Python 3.11 标准库（`sqlite3`、`http.server.ThreadingHTTPServer`、`dataclasses`、`argparse`、`unittest`），无需联网装包。
 - **持久化状态与版本传播**：内置 SQLite WAL 账本与原子 JSON 回执导出，维护 `lexicon`、`catalog`、`restriction`、`telemetry` 四维世代号。
 - **双形态交互**：提供结构化 CLI 子命令与 JSON HTTP API，内置 `sample_data/baseline_seed.json` 与 `sample_data/dirty_scenario.json`。
+- **口述诉求层级放宽排班（M8）**：同俗称同期多释义只让最高优先级释义参与召回并记录原话字符位置；本组空档不足时按 `L0 本组 → L1 同释义同项目跨组` 受控补位（不排进别科），越界低相关档不占配额、不扰动合格档概率，跨组补位保住本组排位，排班表与每条结果注明放宽层级；词典更新后可用 `rejudge` 按原始查询重判。
 
 ## 模块结构
 
@@ -30,6 +31,12 @@ PYTHONPATH=src python3 -m clinicqueue status
 # 2. 执行常规查询与脏数据退化演示
 PYTHONPATH=src python3 -m clinicqueue rerank-sessions --query "肩周松解空档 康复" --at "2026-12-02T10:00:00Z"
 PYTHONPATH=src python3 -m clinicqueue demo-dirty
+
+# 2b. 本组（张技师组）空档不足时，按 L1 同释义跨组补位并在排班表注明放宽层级
+PYTHONPATH=src python3 -m clinicqueue rerank-sessions --query "肩周松解空档 康复" \
+  --at "2026-12-02T10:00:00Z" --zone "张技师组" --limit 5
+# 词典更新释义后，用回执绑定的原查询重判（或直接 --query 原文）
+PYTHONPATH=src python3 -m clinicqueue rejudge --receipt-id <receipt_id> --zone "张技师组"
 
 # 3. 启动 HTTP 服务（默认端口 18246）
 PYTHONPATH=src python3 -m clinicqueue serve --host 0.0.0.0 --port 18246

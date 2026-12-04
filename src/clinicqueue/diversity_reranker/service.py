@@ -3,10 +3,10 @@ import sqlite3
 from typing import Any, Dict, Optional, Sequence
 
 from clinicqueue.session_catalog.contracts import RehabSlotCatalogItem
-from clinicqueue.slot_recall.contracts import RehabSlotRecallResult
+from clinicqueue.slot_recall.contracts import RehabSlotRecallResult, RehabSlotRelaxationPlan
 from clinicqueue.attendance_signals.contracts import RehabSlotSignalBundle
 from clinicqueue.diversity_reranker.contracts import RehabSlotRankingPlan
-from clinicqueue.diversity_reranker.mmr_scheduler import cln_select_entries
+from clinicqueue.diversity_reranker.mmr_scheduler import cln_select_entries, cln_select_relaxed_entries
 
 
 class RehabSlotRankerService:
@@ -59,10 +59,32 @@ class RehabSlotRankerService:
         cln_subj: str = "",
         cln_layer: str = "",
         cln_at: str = "2026-12-02T10:00:00Z",
+        cln_relaxation: Optional[RehabSlotRelaxationPlan] = None,
     ) -> RehabSlotRankingPlan:
         if not cln_rec.cln_hits:
             cln_ref = "CLN_REFUSED_NO_AUTHORIZED_EVIDENCE" if "diversity" == "dialog_rag" else ""
             return RehabSlotRankingPlan(cln_outcome_code=cln_rec.cln_status, cln_entries=(), cln_answer=cln_ref)
         cln_imap = {it.slot_id: it for it in clinic_slots}
-        cln_ents, cln_qts = cln_select_entries(cln_rec.cln_hits, cln_imap, cln_bundle.cln_signals, cln_limit=cln_limit)
-        return RehabSlotRankingPlan(cln_outcome_code=cln_rec.cln_status, cln_entries=tuple(cln_ents), cln_quotas=cln_qts)
+        if cln_relaxation is not None:
+            cln_ents, cln_qts = cln_select_relaxed_entries(
+                cln_rec.cln_hits,
+                cln_imap,
+                cln_bundle.cln_signals,
+                cln_limit=cln_limit,
+                cln_plan=cln_relaxation,
+            )
+            cln_outcome = cln_rec.cln_status if cln_ents else "CLN_ZERO_QUALIFIED_AFTER_RELAX"
+        else:
+            cln_ents, cln_qts = cln_select_entries(
+                cln_rec.cln_hits,
+                cln_imap,
+                cln_bundle.cln_signals,
+                cln_limit=cln_limit,
+            )
+            cln_outcome = cln_rec.cln_status
+        return RehabSlotRankingPlan(
+            cln_outcome_code=cln_outcome,
+            cln_entries=tuple(cln_ents),
+            cln_quotas=cln_qts,
+            cln_relaxation=cln_relaxation,
+        )

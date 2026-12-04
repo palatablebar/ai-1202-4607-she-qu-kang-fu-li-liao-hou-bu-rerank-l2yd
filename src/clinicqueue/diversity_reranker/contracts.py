@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
+
+from clinicqueue.slot_recall.contracts import RehabSlotRelaxationPlan
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,9 @@ class RehabSlotRankedEntry:
     cln_qstart: int = -1
     cln_qend: int = -1
     cln_members: Tuple[str, ...] = field(default_factory=tuple)
+    cln_relax_tier: int = 0
+    cln_is_home: bool = False
+    cln_scope_reason: str = ""
 
     def serialize_cln_entry(self) -> Dict[str, Any]:
         cln_out: Dict[str, Any] = {
@@ -35,6 +40,9 @@ class RehabSlotRankedEntry:
             },
             "decision_reason": self.cln_dec_reason,
             "ood_rejected": self.cln_ood,
+            "relaxation_tier": self.cln_relax_tier,
+            "home_group": self.cln_is_home,
+            "scope_reason": self.cln_scope_reason,
         }
         if self.cln_exp_arm:
             cln_out["assigned_arm"] = self.cln_exp_arm
@@ -58,6 +66,7 @@ class RehabSlotRankingPlan:
     cln_tripped: bool = False
     cln_trip_msg: str = ""
     cln_answer: str = ""
+    cln_relaxation: Optional[RehabSlotRelaxationPlan] = None
 
     def serialize_cln_plan(self) -> Dict[str, Any]:
         return {
@@ -68,4 +77,5 @@ class RehabSlotRankingPlan:
             "breaker_tripped": self.cln_tripped,
             "breaker_reason": self.cln_trip_msg,
             "grounded_answer": self.cln_answer,
+            "relaxation": self.cln_relaxation.serialize_cln_relaxation() if self.cln_relaxation is not None else None,
         }

@@ -4,8 +4,10 @@ from typing import Any, Dict, List, Optional, Sequence
 from clinicqueue.therapy_intent.contracts import RehabSlotParsedQuery, RehabSlotTermRule
 from clinicqueue.therapy_intent.rehab_parser import (
     cln_build_equivalence_classes,
+    cln_build_sense_resolutions,
     cln_detect_rule_overlaps,
     cln_merge_dialog_context,
+    cln_rule_scope_signatures,
     cln_rewrite_with_spans,
     cln_select_best_rules,
 )
@@ -91,6 +93,21 @@ class RehabSlotLexiconService:
                 cln_exp.append(cln_ct)
         cln_eq = cln_build_equivalence_classes(cln_rules)
         cln_ovs = cln_detect_rule_overlaps(cln_rules)
+        cln_resolutions = cln_build_sense_resolutions(cln_rules, cln_at, cln_sp)
+        cln_rule_by_id = {r.cln_rule_id: r for r in cln_rules}
+        cln_scope: List[str] = []
+        cln_scope_seen: set[str] = set()
+        cln_primary_rule_id = ""
+        for cln_res in cln_resolutions:
+            if not cln_primary_rule_id:
+                cln_primary_rule_id = cln_res.cln_chosen_rule_id
+            cln_winner = cln_rule_by_id.get(cln_res.cln_chosen_rule_id)
+            if cln_winner is None:
+                continue
+            for cln_sig in cln_rule_scope_signatures(cln_winner):
+                if cln_sig not in cln_scope_seen:
+                    cln_scope_seen.add(cln_sig)
+                    cln_scope.append(cln_sig)
         return RehabSlotParsedQuery(
             session_query=session_query,
             cln_norm_query=cln_ntxt,
@@ -101,4 +118,7 @@ class RehabSlotLexiconService:
             cln_equiv_map=cln_eq,
             cln_overlaps=tuple(cln_ovs),
             cln_carryover=cln_carry,
+            cln_sense_resolutions=cln_resolutions,
+            cln_primary_rule_id=cln_primary_rule_id,
+            cln_scope_terms=tuple(cln_scope),
         )

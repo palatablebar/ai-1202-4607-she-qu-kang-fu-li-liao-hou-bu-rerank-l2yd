@@ -66,6 +66,27 @@ def build_cln_parser() -> argparse.ArgumentParser:
     p_query.add_argument("--layer", default="", help="互斥实验层名")
     p_query.add_argument("--history", action="append", default=[], help="多轮会话历史上下文（可多次传入）")
     p_query.add_argument("--export-receipt", default=None, help="原子导出回执 JSON 文件路径")
+    p_query.add_argument(
+        "--relaxation",
+        choices=["auto", "off"],
+        default="auto",
+        help="跨组放宽层级策略：auto=本组不足时按释义范围 L1 跨组补位（默认）；off=守组硬过滤",
+    )
+
+    p_rejudge = sub.add_parser(
+        "rejudge",
+        help="词典释义更新后，用回执绑定的原始口述查询（或 --query）重新判定并出排班表",
+    )
+    p_rejudge.add_argument("--receipt-id", default="", help="已签发回执编号（从中取回原始查询）")
+    p_rejudge.add_argument("--query", default="", help="直接指定原始口述查询文本")
+    p_rejudge.add_argument("--at", default=None, help="评估时间戳（默认沿用回执签发时间）")
+    p_rejudge.add_argument("--zone", default="", help="目标本组业务分区（therapist_group）")
+    p_rejudge.add_argument("--limit", type=int, default=5, help="最大返回条数")
+    p_rejudge.add_argument("--user-id", default=None, help="访问授权用户标识")
+    p_rejudge.add_argument("--subject-id", default="", help="实验分流主体标识")
+    p_rejudge.add_argument("--layer", default="", help="互斥实验层名")
+    p_rejudge.add_argument("--history", action="append", default=[], help="多轮会话历史上下文（可多次传入）")
+    p_rejudge.add_argument("--relaxation", choices=["auto", "off"], default="auto", help="跨组放宽层级策略")
 
     p_dirty = sub.add_parser("demo-dirty", help="演练脏查询退化、零结果轨迹与坏行隔离暂存")
     p_dirty.add_argument("--bundle", default=None, help="脏数据演练包 JSON 路径")
@@ -153,6 +174,23 @@ def run_cln_cli(argv: Optional[Sequence[str]] = None) -> int:
                 layer=ns.layer,
                 history=ns.history or None,
                 export_receipt_path=export_path,
+                relaxation_mode=ns.relaxation,
+            )
+            _print_cln_json(out)
+            return 0
+
+        if ns.command == "rejudge":
+            out = pipe.rejudge_cln_query(
+                receipt_id=ns.receipt_id,
+                query_text=ns.query,
+                at=ns.at,
+                zone=ns.zone,
+                limit=ns.limit,
+                user_id=ns.user_id,
+                subject_id=ns.subject_id,
+                layer=ns.layer,
+                history=ns.history or None,
+                relaxation_mode=ns.relaxation,
             )
             _print_cln_json(out)
             return 0

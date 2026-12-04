@@ -16,6 +16,7 @@
 | M5 | 爽约率双时点特征 | 读取请求前已达的时段履约率，防止未来就诊记录穿越。 | `src/clinicqueue/attendance_signals/contracts.py`, `src/clinicqueue/attendance_signals/noshow_feed.py`, `src/clinicqueue/attendance_signals/service.py` | `tests/test_attendance_signals.py` |
 | M6 | 温度校准与多样性重排 | 执行防溢出温度校准、MMR 技师打散与时效衰减重排。 | `src/clinicqueue/diversity_reranker/contracts.py`, `src/clinicqueue/diversity_reranker/mmr_scheduler.py`, `src/clinicqueue/diversity_reranker/service.py` | `tests/test_diversity_reranker.py` |
 | M7 | 候补排号回执核验 | 保存排号凭据与上游世代，空档或禁忌变化后拒绝旧回执。 | `src/clinicqueue/booking_voucher/contracts.py`, `src/clinicqueue/booking_voucher/queue_audit.py`, `src/clinicqueue/booking_voucher/service.py` | `tests/test_booking_voucher.py` |
+| M8 | 口述诉求层级放宽排班 | 同俗称同期释义优先级裁决与原话偏移留痕、L0 本组→L1 同释义跨组放宽、越界低相关档配额/概率隔离、本组排位保序与层级注记、词典更新后原查询重判。 | `src/clinicqueue/relaxation_planner.py`, `src/clinicqueue/therapy_intent/rehab_parser.py`, `src/clinicqueue/slot_recall/therapy_recall.py`, `src/clinicqueue/diversity_reranker/mmr_scheduler.py`, `src/clinicqueue/pipeline.py` | `tests/test_waitlist_relaxation.py` |
 
 ## 深度陷阱登记表
 
@@ -33,3 +34,7 @@
 | TRAP-50 | 监测实验分组流量配比偏斜（SRM）及异常失败率，超阈值立即触发护栏告警与熔断 | `src/clinicqueue/attendance_signals/noshow_feed.py` | `tests/test_attendance_signals.py::TestRehabSlotTelemetry::test_srm_guardrail_breach_detection` |
 | TRAP-53 | 上游词典、目录、禁售或遥测任一变更均推进对应世代位并向回执与审计模块实时传播 | `src/clinicqueue/booking_voucher/service.py` | `tests/test_booking_voucher.py::TestRehabSlotAudit::test_edition_vector_propagation` |
 | TRAP-54 | 脏查询、空白字符或过期凭据进入请求链时优雅退化并返回清晰可观测状态，不崩溃 | `src/clinicqueue/therapy_intent/service.py` | `tests/test_therapy_intent.py::TestRehabSlotLexicon::test_dirty_query_graceful_degradation` |
+| TRAP-55 | 同一俗称撞上同期生效的多释义规则时，仅最高优先级释义参与改写召回，并在 `sense_resolutions` 与 span 中固化原话字符位置；词典换义后必须用原查询重判（`rejudge` 按回执 `cln_query_text` 取原文） | `src/clinicqueue/therapy_intent/rehab_parser.py`, `src/clinicqueue/pipeline.py` | `tests/test_waitlist_relaxation.py::TestWaitlistRelaxationPipeline::test_priority_sense_only_and_char_offsets` / `test_lexicon_update_then_rejudge_with_original_query` |
+| TRAP-56 | 本组空档不足时按 L0 本组→L1 中选释义范围跨组补位，跨得太宽会排进别科；L2 全目录仅作观测边界，范围外档不得自动入排，排班表与每条结果注明 `relaxation_tier/level_used` | `src/clinicqueue/relaxation_planner.py`, `src/clinicqueue/pipeline.py` | `tests/test_waitlist_relaxation.py::TestWaitlistRelaxationPipeline::test_home_shortage_triggers_l1_cross_group_with_rank_preservation` |
+| TRAP-57 | 越界低相关空档标记 `qualified=false` 并列入 `ood_excluded`：不进 Hamilton 配额权重、不参与合格档 softmax 归一化，增减 OOD 档时合格档概率与配额保持不变 | `src/clinicqueue/diversity_reranker/mmr_scheduler.py`, `src/clinicqueue/relaxation_planner.py` | `tests/test_waitlist_relaxation.py::TestWaitlistRelaxationPipeline::test_ood_slot_does_not_change_qualified_probs_or_quota` |
+| TRAP-58 | 跨组补位两阶段录取：本组已合格档按同尺分数保序先占席位（不被组配额挤出），剩余席位再做跨组分散配额与溢出；`home_ranked_ids/cross_fill_ids` 可核对两段排位 | `src/clinicqueue/diversity_reranker/mmr_scheduler.py` | `tests/test_waitlist_relaxation.py::TestWaitlistRelaxationPipeline::test_home_shortage_triggers_l1_cross_group_with_rank_preservation` / `test_home_sufficient_keeps_l0_no_cross_fill` |

@@ -110,8 +110,9 @@ def _cln_dual_pass(
     cln_bscale: float,
     cln_sscale: float,
     cln_tier: int,
+    cln_pool_zone: str = "",
 ) -> List[RehabSlotRecallHit]:
-    cln_pool = [it for it in cln_vis_items if not cln_tzone or it.therapist_group == cln_tzone]
+    cln_pool = [it for it in cln_vis_items if not cln_pool_zone or it.therapist_group == cln_pool_zone]
     if not cln_pool:
         return []
     cln_bmap, cln_mmap = cln_bm25_scores(cln_pool, cln_qterms, cln_bscale=cln_bscale)
@@ -177,10 +178,14 @@ def cln_execute_recall(
             cln_hits=(),
         )
     cln_trc: List[str] = ["cln:tier0_strict_visible_recall"]
-    cln_rhits = _cln_dual_pass(cln_vis_items, cln_qterms, cln_tzone, cln_bscale, cln_sscale, cln_tier=0)
+    cln_rhits = _cln_dual_pass(
+        cln_vis_items, cln_qterms, cln_tzone, cln_bscale, cln_sscale, cln_tier=0, cln_pool_zone=cln_tzone
+    )
 
     if not cln_rhits and cln_tzone:
-        cln_rhits = _cln_dual_pass(cln_vis_items, cln_qterms, "", cln_bscale, cln_sscale, cln_tier=0)
+        cln_rhits = _cln_dual_pass(
+            cln_vis_items, cln_qterms, "", cln_bscale, cln_sscale, cln_tier=0, cln_pool_zone=""
+        )
 
     if not cln_rhits:
         cln_trc.append("cln:zero_relevant_hits")
@@ -196,5 +201,50 @@ def cln_execute_recall(
         cln_status=cln_code,
         cln_tier_used=cln_tu,
         cln_trace=tuple(cln_trc),
+        cln_hits=tuple(cln_rhits),
+    )
+
+
+def cln_retrieve_scored_pool(
+    cln_vis_items: Sequence[RehabSlotCatalogItem],
+    cln_qterms: Sequence[str],
+    cln_boost_zone: str = "",
+    cln_bscale: float = 1.0,
+    cln_sscale: float = 1.0,
+) -> RehabSlotRecallResult:
+    """对全部可见空档在同一语料尺度上双路打分。
+
+    `cln_boost_zone` 仅作为临近/本组通道加权特征（secondary channel 的
+    zone 增益），不做分区硬过滤；层级放宽与越界隔离由上层规划器按
+    therapist_group 与中选释义范围统一裁决，保证各放宽层候选同尺可比、
+    合格档概率不被越界档扰动。
+    """
+    if not cln_vis_items:
+        return RehabSlotRecallResult(
+            cln_status="CLN_CORPUS_EMPTY",
+            cln_tier_used=0,
+            cln_trace=("cln:visible_corpus_empty",),
+            cln_hits=(),
+        )
+    cln_rhits = _cln_dual_pass(
+        cln_vis_items,
+        cln_qterms,
+        cln_boost_zone,
+        cln_bscale,
+        cln_sscale,
+        cln_tier=0,
+        cln_pool_zone="",
+    )
+    if not cln_rhits:
+        return RehabSlotRecallResult(
+            cln_status="CLN_ZERO_RELEVANT_HITS",
+            cln_tier_used=0,
+            cln_trace=("cln:full_visible_pool_dual_channel", "cln:zero_relevant_hits"),
+            cln_hits=(),
+        )
+    return RehabSlotRecallResult(
+        cln_status="CLN_OK",
+        cln_tier_used=0,
+        cln_trace=("cln:full_visible_pool_dual_channel",),
         cln_hits=tuple(cln_rhits),
     )

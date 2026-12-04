@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace as cln_dc_replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -14,6 +15,11 @@ from clinicqueue.slot_recall.service import RehabSlotRecallService
 from clinicqueue.attendance_signals.service import RehabSlotTelemetryService
 from clinicqueue.diversity_reranker.service import RehabSlotRankerService
 from clinicqueue.booking_voucher.service import RehabSlotAuditService, RehabSlotStaleReceiptError
+from clinicqueue.relaxation_planner import (
+    cln_legacy_relaxation_payload,
+    cln_prepare_relaxation,
+    cln_render_relaxation_payload,
+)
 
 
 class TherapyQueuePipeline:
@@ -58,8 +64,14 @@ class TherapyQueuePipeline:
         layer: str = "",
         history: Optional[Sequence[str]] = None,
         export_receipt_path: Optional[Path] = None,
+        relaxation_mode: str = "auto",
     ) -> Dict[str, Any]:
-        """执行从词典解析、禁售过滤、双路召回、双时点遥测到重排与回执签发的完整链路。"""
+        """执行从词典解析、禁售过滤、双路召回、双时点遥测到重排与回执签发的完整链路。
+
+        ``relaxation_mode="auto"``（默认）启用层级化跨组放宽：L0 本组不足时
+        按高优先级释义范围 L1 跨组补位，越界低相关档隔离且不扰动合格概率；
+        ``"off"`` 退回入口分区硬过滤的守组旧行为。
+        """
         with self.cln_lock:
             parsed = self.cln_lexicon.parse_cln_request(
                 query_text,
@@ -73,12 +85,40 @@ class TherapyQueuePipeline:
                 at,
                 user_id,
             )
-            recall_res = self.cln_recall.retrieve_cln_candidates(
-                parsed,
-                items,
-                visibility,
-                zone,
-            )
+            cln_imap = {it.slot_id: it for it in items}
+
+            if relaxation_mode == "off":
+                recall_res = self.cln_recall.retrieve_cln_candidates(
+                    parsed,
+                    items,
+                    visibility,
+                    zone,
+                )
+                relax_plan = None
+                relax_payload = cln_legacy_relaxation_payload(
+                    zone,
+                    recall_res.cln_trace,
+                    recall_res.cln_tier_used,
+                )
+                recall_payload = recall_res.serialize_cln_recall()
+            else:
+                # 全可见池同尺召回（zone 仅作本组通道加权），再由规划器分层裁决。
+                pool_recall = self.cln_recall.retrieve_cln_scored_pool(
+                    parsed,
+                    items,
+                    visibility,
+                    zone,
+                )
+                relax_plan, annotated_hits = cln_prepare_relaxation(
+                    pool_recall.cln_hits,
+                    cln_imap,
+                    parsed,
+                    zone,
+                    limit,
+                )
+                recall_res = cln_dc_replace(pool_recall, cln_hits=annotated_hits)
+                recall_payload = recall_res.serialize_cln_recall()
+
             bundle = self.cln_telemetry.resolve_cln_bundle(items, at)
             plan = self.cln_ranker.rank_cln_candidates(
                 recall_res,
@@ -88,7 +128,21 @@ class TherapyQueuePipeline:
                 subject_id,
                 layer,
                 at,
+                cln_relaxation=relax_plan,
             )
+
+            if relax_plan is not None:
+                relax_payload = cln_render_relaxation_payload(relax_plan, plan.cln_entries)
+                applied_level = int(relax_payload["level_used"])
+                recall_payload["relaxation_tier"] = applied_level
+                if applied_level == 1:
+                    recall_payload["status_code"] = "CLN_RELAXED_SAME_SPECIALTY"
+                elif applied_level >= 2:
+                    recall_payload["status_code"] = "CLN_RELAXED_OPEN_QUALIFIED"
+                recall_payload["relaxation_trace"] = list(recall_payload["relaxation_trace"]) + list(
+                    relax_plan.cln_trace
+                )
+
             slip = self.cln_audit.issue_cln_receipt(
                 parsed,
                 visibility,
@@ -109,12 +163,75 @@ class TherapyQueuePipeline:
                 "breaker_tripped": plan_data["breaker_tripped"],
                 "breaker_reason": plan_data["breaker_reason"],
                 "grounded_answer": plan_data["grounded_answer"],
+                "relaxation": relax_payload,
+                "relaxation_level": int(relax_payload.get("level_used", 0)),
+                "relaxation_tier": int(relax_payload.get("level_used", 0)),
+                "relaxation_code": str(relax_payload.get("level_code", "")),
                 "query_analysis": parsed.serialize_cln_query(),
                 "visibility": visibility.serialize_cln_visibility(),
-                "recall": recall_res.serialize_cln_recall(),
+                "recall": recall_payload,
                 "telemetry": bundle.serialize_cln_bundle(),
                 "receipt": slip.serialize_cln_receipt(),
             }
+
+    def rejudge_cln_query(
+        self,
+        receipt_id: str = "",
+        query_text: str = "",
+        at: Optional[str] = None,
+        zone: str = "",
+        limit: int = 5,
+        user_id: Optional[str] = None,
+        subject_id: str = "",
+        layer: str = "",
+        history: Optional[Sequence[str]] = None,
+        relaxation_mode: str = "auto",
+    ) -> Dict[str, Any]:
+        """词典释义更新后，用**原话原查询**重新执行完整排班判定。
+
+        可传 ``receipt_id`` 从已签发回执台账取回当时的原始口述文本
+        （``cln_query_text``）；也可直接传 ``query_text``。任何路径都不会
+        复用旧的改写结果或旧世代解析，全部按当前词典重新解析。
+        """
+        with self.cln_lock:
+            original_query = str(query_text or "").strip()
+            source_receipt_id = str(receipt_id or "").strip()
+            judged_at = at or "2026-12-02T10:00:00Z"
+            bound_receipt = None
+            if source_receipt_id:
+                bound_receipt = self.cln_audit.load_cln_receipt(source_receipt_id)
+                if bound_receipt is None:
+                    raise ValueError("CLN_RECEIPT_NOT_FOUND")
+                original_query = bound_receipt.cln_query_text
+                if at is None and bound_receipt.cln_issued_at:
+                    judged_at = bound_receipt.cln_issued_at
+            if not original_query:
+                raise ValueError("CLN_MISSING_ORIGINAL_QUERY")
+            result = self.execute_cln_query(
+                query_text=original_query,
+                at=judged_at,
+                zone=zone,
+                limit=limit,
+                user_id=user_id,
+                subject_id=subject_id,
+                layer=layer,
+                history=history,
+                relaxation_mode=relaxation_mode,
+            )
+            result["rejudge"] = {
+                "mode": "original_query_reparse",
+                "source_receipt_id": source_receipt_id,
+                "source_receipt_valid_now": (
+                    self.cln_audit.verify_cln_receipt(source_receipt_id).cln_valid
+                    if source_receipt_id
+                    else None
+                ),
+                "original_query": original_query,
+                "judged_at": judged_at,
+                "lexicon_generation": result["query_analysis"]["lexicon_generation"],
+                "new_receipt_id": result["receipt"]["receipt_id"],
+            }
+            return result
 
     def upsert_cln_lexicon_rule(self, payload: Dict[str, Any], at: str) -> Dict[str, Any]:
         with self.cln_lock:

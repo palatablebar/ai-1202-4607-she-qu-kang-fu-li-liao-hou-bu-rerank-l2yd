@@ -63,6 +63,45 @@ class RehabSlotOverlapWarning:
 
 
 @dataclass(frozen=True)
+class RehabSlotSenseResolution:
+    """同一俗称在评估时点撞上多条同期有效规则时的优先级裁决留痕。
+
+    `cln_orig_start/cln_orig_end` 为该俗称在**原始口述原话**中的字符偏移
+    （Python 字符位，组合音标簇按原簇终点记账），只让 `cln_chosen_rule_id`
+    对应的高优先级释义参与后续召回。
+    """
+
+    cln_surface: str
+    cln_orig_start: int
+    cln_orig_end: int
+    cln_alias_key: str
+    cln_chosen_rule_id: str
+    cln_chosen_canonical: str
+    cln_chosen_priority: int
+    cln_dropped_rule_ids: Tuple[str, ...] = field(default_factory=tuple)
+    cln_dropped_canonicals: Tuple[str, ...] = field(default_factory=tuple)
+    cln_resolution_code: str = "CLN_SINGLE_ACTIVE_SENSE"
+    cln_window_overlap_start: str = ""
+    cln_window_overlap_end: str = ""
+
+    def serialize_cln_resolution(self) -> Dict[str, Any]:
+        return {
+            "surface": self.cln_surface,
+            "orig_start": self.cln_orig_start,
+            "orig_end": self.cln_orig_end,
+            "alias_key": self.cln_alias_key,
+            "chosen_rule_id": self.cln_chosen_rule_id,
+            "chosen_canonical": self.cln_chosen_canonical,
+            "chosen_priority": self.cln_chosen_priority,
+            "dropped_rule_ids": list(self.cln_dropped_rule_ids),
+            "dropped_canonicals": list(self.cln_dropped_canonicals),
+            "resolution_code": self.cln_resolution_code,
+            "overlap_start": self.cln_window_overlap_start,
+            "overlap_end": self.cln_window_overlap_end,
+        }
+
+
+@dataclass(frozen=True)
 class RehabSlotParsedQuery:
     session_query: str
     cln_norm_query: str
@@ -73,6 +112,9 @@ class RehabSlotParsedQuery:
     cln_equiv_map: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
     cln_overlaps: Tuple[RehabSlotOverlapWarning, ...] = field(default_factory=tuple)
     cln_carryover: Tuple[str, ...] = field(default_factory=tuple)
+    cln_sense_resolutions: Tuple[RehabSlotSenseResolution, ...] = field(default_factory=tuple)
+    cln_primary_rule_id: str = ""
+    cln_scope_terms: Tuple[str, ...] = field(default_factory=tuple)
 
     def serialize_cln_query(self) -> Dict[str, Any]:
         return {
@@ -85,4 +127,7 @@ class RehabSlotParsedQuery:
             "equivalence_classes": {k: list(v) for k, v in self.cln_equiv_map.items()},
             "overlaps": [ow.serialize_cln_overlap() for ow in self.cln_overlaps],
             "context_carryover": list(self.cln_carryover),
+            "sense_resolutions": [sr.serialize_cln_resolution() for sr in self.cln_sense_resolutions],
+            "primary_rule_id": self.cln_primary_rule_id,
+            "scope_terms": list(self.cln_scope_terms),
         }
